@@ -1,0 +1,18 @@
+# Sync-over-async & UI-thread blocking footguns
+M:System.Threading.Tasks.Task.Wait;Blocks thread and risks Avalonia UI deadlocks: await the Task asynchronously instead.
+M:System.Threading.Tasks.Task.Wait(System.Int32);Blocks thread and risks Avalonia UI deadlocks: await with CancellationToken or Task.WaitAsync instead.
+M:System.Threading.Tasks.Task.Wait(System.TimeSpan);Blocks thread and risks Avalonia UI deadlocks: await with CancellationToken or Task.WaitAsync instead.
+M:System.Threading.Tasks.Task.Wait(System.Threading.CancellationToken);Blocks thread and risks Avalonia UI deadlocks: await with CancellationToken instead.
+P:System.Threading.Tasks.Task`1.Result;Blocks thread and risks Avalonia UI deadlocks: await the Task<T> asynchronously instead.
+M:System.Threading.Thread.Sleep(System.Int32);Blocks UI/thread-pool thread: use await Task.Delay(..., cancellationToken) instead.
+M:System.Threading.Thread.Sleep(System.TimeSpan);Blocks UI/thread-pool thread: use await Task.Delay(..., cancellationToken) instead.
+
+# High-allocation ADO.NET anti-patterns
+T:System.Data.DataTable;Boxes every cell and allocates heavily: stream rows via QueryExecutor and typed IColumnBuffer implementations instead.
+T:System.Data.DataSet;Boxes every cell and allocates heavily: stream rows via QueryExecutor and typed IColumnBuffer implementations instead.
+T:System.Data.Common.DbDataAdapter;Materializes boxed DataTables: stream via QueryExecutor with DbDataReader and CommandBehavior.SequentialAccess instead.
+
+# NativeAOT-breaking reflection / dynamic assembly loading
+T:System.Activator;Reflection breaks NativeAOT trimming: construct types directly or use static factory methods.
+M:System.Reflection.Assembly.LoadFrom(System.String);Dynamic assembly loading breaks NativeAOT: use explicit project references.
+M:System.Reflection.Assembly.LoadFile(System.String);Dynamic assembly loading breaks NativeAOT: use explicit project references.

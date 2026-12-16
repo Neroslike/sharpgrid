@@ -2,16 +2,18 @@
 
 SharpGrid is a native, cross-platform SQL client in C# (.NET 10 NativeAOT, ADO.NET, Avalonia 12) designed for Rust-grade startup speed and zero-boxing result streaming.
 
-## Architecture Map
-- `src/SharpGrid.Core` — `IDatabaseProvider`, schema models, zero-boxing typed `IColumnBuffer`s, `QueryExecutor` (`IAsyncEnumerable<ResultChunk>`).
+## Architecture & Feature Map
+- `src/SharpGrid.Core` — `IDatabaseProvider`, schema models, zero-boxing `IColumnBuffer`s, `QueryExecutor`.
 - `src/SharpGrid.Providers.Sqlite` — SQLite ADO.NET provider (`Microsoft.Data.Sqlite`).
 - `src/SharpGrid.Providers.Postgres` — PostgreSQL ADO.NET provider (`Npgsql`).
 - `src/SharpGrid.Cli` — NativeAOT CLI & `--smoke-test` harness (`PublishAot=true`).
 - `src/SharpGrid.Desktop` — Avalonia 12 desktop UI (`CommunityToolkit.Mvvm`, compiled bindings).
-- `tests/` — `SharpGrid.Core.Tests`, `SharpGrid.Providers.Sqlite.Tests`, `SharpGrid.Desktop.Tests`.
+- `tests/` — `SharpGrid.Core.Tests` (buffers, architecture invariants), `SharpGrid.Providers.Sqlite.Tests`, `SharpGrid.Desktop.Tests` (headless + Skia screenshots).
 - `benchmarks/` — `SharpGrid.Benchmarks` (BenchmarkDotNet).
+- See `docs/FEATURE_MAP.md` for every user-facing feature, its invariants, and exact verification command. Keep vertical slices isolated to avoid merge conflicts.
 
-Keep vertical slices isolated so parallel agents touch separate folders without merge conflicts.
+## Inverse Trust Rule (Enforce Fixes in Code, Not Prose)
+When you fix a recurring agent mistake or invariant violation, **encode the guardrail into `BannedSymbols.txt`, `ArchitectureGuardrailTests.cs`, or an automated unit/UI test** — do not rely on adding more prose here.
 
 ## Mandatory Verification Before Every PR
 Every command below MUST pass locally (exit 0, zero warnings) before running `gh pr create`:
@@ -20,20 +22,15 @@ Every command below MUST pass locally (exit 0, zero warnings) before running `gh
 3. `dotnet test SharpGrid.sln -c Release`
 4. `dotnet publish src/SharpGrid.Cli/SharpGrid.Cli.csproj -c Release -r linux-x64 -p:PublishAot=true`
 5. `./src/SharpGrid.Cli/bin/Release/net10.0/linux-x64/publish/SharpGrid.Cli --smoke-test`
+- For UI changes: also run `./scripts/verify-ui.sh` and attach `artifacts/screenshots/main-window-results.png` to the PR (`gh pr comment <PR> --attach ...`) and update `docs/FEATURE_MAP.md`.
 
 ## Engineering Rules
-- **NativeAOT & Hot Paths:** All non-UI library projects must keep `IsAotCompatible=true` and `IsTrimmable=true` with zero `IL2xxx`/`IL3xxx` warnings. Never use reflection, `dynamic`, or `object` boxing in row/column hot paths (`QueryExecutor`, `IColumnBuffer` implementations).
-- **Small PRs:** Target **200–400 changed lines** per PR (never exceed 800 lines unless explicitly requested). One issue per branch and per PR. Never push directly to `main`; always open a PR via `gh pr create` and include verification command outputs.
-- **Avalonia UI & Testing:** Use compiled bindings (`AvaloniaUseCompiledBindingsByDefault=true`, `x:DataType`). Keep `[AvaloniaFact]` UI tests strictly in `SharpGrid.Desktop.Tests` and do not mix plain `[Fact]` tests that instantiate Avalonia controls in that assembly.
-- **Central Package Management:** Package versions are managed exclusively in `Directory.Packages.props`. Do not pin versions in individual `.csproj` files. Stay on `xunit.v3` `3.2.2` for `Avalonia.Headless.XUnit 12.2.2` compatibility.
+- **NativeAOT & Hot Paths:** Non-UI library projects must keep `IsAotCompatible=true` and `IsTrimmable=true` with zero `IL2xxx`/`IL3xxx` warnings. Never use reflection, `DataTable`, `Activator`, or `object` boxing in row/column hot paths.
+- **No Blocking Calls:** Never call `Task.Wait`, `Task<T>.Result`, or `Thread.Sleep` (`BannedSymbols.txt` fails the build).
+- **Small PRs:** Target **200–400 changed lines** per PR (never >800 lines unless explicitly justified). One issue per branch/PR; never push directly to `main`.
+- **Avalonia UI & Testing:** Use compiled bindings (`x:DataType`). Keep `[AvaloniaFact]` tests strictly in `SharpGrid.Desktop.Tests`.
+- **Central Package Management:** Pin package versions exclusively in `Directory.Packages.props`. Stay on `xunit.v3` `3.2.2`.
 
 ## Unsupervised vs. Human-Gated Boundaries
-- **Allowed Unsupervised (branch -> implement -> verify -> open PR):**
-  - Issues labeled `agent-ready`
-  - Bug fixes accompanied by a failing reproduction test
-  - New exporters, SQL parsers, unit/headless tests, benchmarks, documentation
-- **Requires Explicit Human Review Before Merge (`needs-human-review`):**
-  - Changes to `IDatabaseProvider` or core public contracts
-  - Credential storage, authentication, or TLS/security changes
-  - `.github/workflows/*` CI gate edits
-  - Adding or upgrading NuGet packages in `Directory.Packages.props`
+- **Allowed Unsupervised (branch -> implement -> verify -> open PR):** Issues labeled `agent-ready`, bug fixes with reproduction tests, exporters, SQL parsers, unit/UI tests, benchmarks, docs.
+- **Requires Explicit Human Review (`needs-human-review`):** Changes to `IDatabaseProvider`, security/credentials, `.github/workflows/*`, `BannedSymbols.txt`, or `Directory.Packages.props`.

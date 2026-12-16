@@ -31,7 +31,16 @@ jobs:
       - name: Restore dependencies
         run: dotnet restore SharpGrid.sln
       - name: Run unit and headless UI tests
+        env:
+          SHARPGRID_SCREENSHOT_DIR: ${{ github.workspace }}/artifacts/screenshots
         run: dotnet test SharpGrid.sln --configuration Release --verbosity normal
+      - name: Upload UI verification screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-screenshots
+          path: artifacts/screenshots/*.png
+          if-no-files-found: error
 
   aot-gate:
     runs-on: ubuntu-latest
