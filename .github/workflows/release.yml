@@ -45,10 +45,12 @@ jobs:
           - os: windows-latest
             rid: win-x64
             archive: zip
-          - os: macos-latest
+          - os: macos-15
             rid: osx-arm64
             archive: tar.gz
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    continue-on-error: ${{ matrix.os == 'macos-15' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -143,14 +145,12 @@ jobs:
             git push -f origin refs/tags/nightly
 
             BUILD_DATE="$(date -u +%Y-%m-%d)"
+            ASSET_LIST="$(cd release-assets && ls -1 sharpgrid-* SHA256SUMS.txt | sed 's/^/- `/' | sed 's/$/`/')"
             printf -v NOTES '%s\n' \
               "Rolling nightly build from \`main\` (${BUILD_DATE} UTC, commit \`${GITHUB_SHA}\`)." \
               "" \
-              "### Included Cross-Platform Binaries" \
-              "- **Windows x64:** \`sharpgrid-desktop-win-x64.zip\`, \`sharpgrid-cli-aot-win-x64.zip\`" \
-              "- **Linux x64:** \`sharpgrid-desktop-linux-x64.tar.gz\`, \`sharpgrid-cli-aot-linux-x64.tar.gz\`" \
-              "- **macOS arm64:** \`sharpgrid-desktop-osx-arm64.tar.gz\`, \`sharpgrid-cli-aot-osx-arm64.tar.gz\`" \
-              "- **Checksums:** \`SHA256SUMS.txt\`"
+              "### Included Release Assets" \
+              "${ASSET_LIST}"
 
             if gh release view nightly >/dev/null 2>&1; then
               gh release edit nightly --prerelease --title "SharpGrid Nightly (${BUILD_DATE})" --notes "$NOTES"
