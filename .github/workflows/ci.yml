@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  format-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Restore dependencies
+        run: dotnet restore SharpGrid.sln
+      - name: Check formatting
+        run: dotnet format SharpGrid.sln --verify-no-changes
+      - name: Build Release
+        run: dotnet build SharpGrid.sln --configuration Release --no-restore
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Restore dependencies
+        run: dotnet restore SharpGrid.sln
+      - name: Run unit and headless UI tests
+        run: dotnet test SharpGrid.sln --configuration Release --verbosity normal
+
+  aot-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install NativeAOT linker prerequisites
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+      - name: Publish NativeAOT CLI binary
+        run: dotnet publish src/SharpGrid.Cli/SharpGrid.Cli.csproj -c Release -r linux-x64 -p:PublishAot=true
+      - name: Run NativeAOT 10k-row smoke test
+        run: |
+          ./src/SharpGrid.Cli/bin/Release/net10.0/linux-x64/publish/SharpGrid.Cli --smoke-test
+          ls -lh ./src/SharpGrid.Cli/bin/Release/net10.0/linux-x64/publish/SharpGrid.Cli

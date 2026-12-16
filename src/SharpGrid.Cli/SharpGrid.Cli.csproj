@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SharpGrid.Core\SharpGrid.Core.csproj" />
+    <ProjectReference Include="..\SharpGrid.Providers.Postgres\SharpGrid.Providers.Postgres.csproj" />
+    <ProjectReference Include="..\SharpGrid.Providers.Sqlite\SharpGrid.Providers.Sqlite.csproj" />
+  </ItemGroup>
+</Project>

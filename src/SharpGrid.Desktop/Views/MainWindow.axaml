@@ -1,0 +1,51 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:SharpGrid.Desktop.ViewModels"
+        x:Class="SharpGrid.Desktop.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="SharpGrid — Native SQL Client"
+        Width="1024"
+        Height="680">
+  <Grid RowDefinitions="Auto,2*,3*,Auto" Margin="12" RowSpacing="10">
+    <!-- Top Connection & Action Bar -->
+    <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+      <TextBlock Grid.Column="0"
+                 VerticalAlignment="Center"
+                 FontWeight="SemiBold"
+                 Text="SQLite Connection:" />
+      <TextBox x:Name="ConnectionStringInput"
+               Grid.Column="1"
+               Text="{Binding ConnectionString}"
+               PlaceholderText="Data Source=:memory:" />
+      <Button x:Name="RunButton"
+              Grid.Column="2"
+              Content="Run Query"
+              Command="{Binding RunQueryCommand}"
+              IsEnabled="{Binding !IsRunning}" />
+    </Grid>
+
+    <!-- SQL Editor -->
+    <TextBox x:Name="SqlInput"
+             Grid.Row="1"
+             AcceptsReturn="True"
+             FontFamily="Cascadia Mono,Consolas,monospace"
+             Text="{Binding SqlText}"
+             PlaceholderText="Enter SQL query..." />
+
+    <!-- Results List -->
+    <Border Grid.Row="2"
+            BorderThickness="1"
+            CornerRadius="4"
+            Padding="4">
+      <ListBox x:Name="ResultsList"
+               FontFamily="Cascadia Mono,Consolas,monospace"
+               ItemsSource="{Binding ResultLines}" />
+    </Border>
+
+    <!-- Status Bar -->
+    <TextBlock x:Name="StatusLabel"
+               Grid.Row="3"
+               FontSize="12"
+               Text="{Binding StatusText}" />
+  </Grid>
+</Window>

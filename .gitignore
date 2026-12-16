@@ -1,0 +1,27 @@
+# Build & tool artifacts
+bin/
+obj/
+out/
+publish/
+BenchmarkDotNet.Artifacts/
+TestResults/
+coverage/
+
+# IDE & editor state
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.sln.docstates
+*.swp
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local DB test files
+*.db
+*.sqlite
+*.sqlite3
