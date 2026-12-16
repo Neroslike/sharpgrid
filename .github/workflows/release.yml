@@ -1,0 +1,167 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Optional release tag (leave empty for rolling nightly)'
+        required: false
+        type: string
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Restore dependencies
+        run: dotnet restore SharpGrid.sln
+      - name: Check formatting
+        run: dotnet format SharpGrid.sln --verify-no-changes
+      - name: Build Release
+        run: dotnet build SharpGrid.sln --configuration Release --no-restore
+      - name: Run all unit and headless UI tests
+        run: dotnet test SharpGrid.sln --configuration Release --no-restore --verbosity normal
+
+  build:
+    needs: verify
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            rid: linux-x64
+            archive: tar.gz
+          - os: windows-latest
+            rid: win-x64
+            archive: zip
+          - os: macos-latest
+            rid: osx-arm64
+            archive: tar.gz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install NativeAOT linker prerequisites (Linux)
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev
+      - name: Publish SharpGrid.Cli (NativeAOT)
+        run: dotnet publish src/SharpGrid.Cli/SharpGrid.Cli.csproj -c Release -r ${{ matrix.rid }} -p:PublishAot=true -o dist/cli-${{ matrix.rid }}
+      - name: Smoke-test NativeAOT CLI (Unix)
+        if: matrix.os != 'windows-latest'
+        shell: bash
+        run: ./dist/cli-${{ matrix.rid }}/SharpGrid.Cli --smoke-test
+      - name: Smoke-test NativeAOT CLI (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: '& .\dist\cli-${{ matrix.rid }}\SharpGrid.Cli.exe --smoke-test'
+      - name: Publish SharpGrid.Desktop (Self-Contained Single-File)
+        run: dotnet publish src/SharpGrid.Desktop/SharpGrid.Desktop.csproj -c Release -r ${{ matrix.rid }} --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o dist/desktop-${{ matrix.rid }}
+      - name: Package release archives (Unix)
+        if: matrix.os != 'windows-latest'
+        shell: bash
+        run: |
+          rm -f dist/cli-${{ matrix.rid }}/*.pdb dist/cli-${{ matrix.rid }}/*.dbg
+          rm -f dist/desktop-${{ matrix.rid }}/*.pdb dist/desktop-${{ matrix.rid }}/*.dbg
+          mkdir -p packages
+          tar -czf packages/sharpgrid-desktop-${{ matrix.rid }}.tar.gz -C dist/desktop-${{ matrix.rid }} .
+          tar -czf packages/sharpgrid-cli-aot-${{ matrix.rid }}.tar.gz -C dist/cli-${{ matrix.rid }} .
+          ls -lh packages/
+      - name: Package release archives (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          Remove-Item "dist/cli-${{ matrix.rid }}/*.pdb", "dist/cli-${{ matrix.rid }}/*.dbg" -ErrorAction SilentlyContinue
+          Remove-Item "dist/desktop-${{ matrix.rid }}/*.pdb", "dist/desktop-${{ matrix.rid }}/*.dbg" -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path packages | Out-Null
+          Compress-Archive -Path "dist/desktop-${{ matrix.rid }}/*" -DestinationPath "packages/sharpgrid-desktop-${{ matrix.rid }}.zip" -Force
+          Compress-Archive -Path "dist/cli-${{ matrix.rid }}/*" -DestinationPath "packages/sharpgrid-cli-aot-${{ matrix.rid }}.zip" -Force
+          Get-ChildItem packages
+      - name: Upload platform release archives
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.rid }}
+          path: packages/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Download built release archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA256 checksums
+        run: |
+          (cd release-assets && sha256sum sharpgrid-* > SHA256SUMS.txt)
+          cat release-assets/SHA256SUMS.txt
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ github.event.inputs.tag }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && -n "$INPUT_TAG" ]]; then
+            TAG="$INPUT_TAG"
+            IS_NIGHTLY=false
+          elif [[ "$REF_TYPE" == "tag" ]]; then
+            TAG="$REF_NAME"
+            IS_NIGHTLY=false
+          else
+            TAG="nightly"
+            IS_NIGHTLY=true
+          fi
+
+          if [[ "$IS_NIGHTLY" == "true" ]]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -f nightly "${GITHUB_SHA}"
+            git push -f origin refs/tags/nightly
+
+            BUILD_DATE="$(date -u +%Y-%m-%d)"
+            printf -v NOTES '%s\n' \
+              "Rolling nightly build from \`main\` (${BUILD_DATE} UTC, commit \`${GITHUB_SHA}\`)." \
+              "" \
+              "### Included Cross-Platform Binaries" \
+              "- **Windows x64:** \`sharpgrid-desktop-win-x64.zip\`, \`sharpgrid-cli-aot-win-x64.zip\`" \
+              "- **Linux x64:** \`sharpgrid-desktop-linux-x64.tar.gz\`, \`sharpgrid-cli-aot-linux-x64.tar.gz\`" \
+              "- **macOS arm64:** \`sharpgrid-desktop-osx-arm64.tar.gz\`, \`sharpgrid-cli-aot-osx-arm64.tar.gz\`" \
+              "- **Checksums:** \`SHA256SUMS.txt\`"
+
+            if gh release view nightly >/dev/null 2>&1; then
+              gh release edit nightly --prerelease --title "SharpGrid Nightly (${BUILD_DATE})" --notes "$NOTES"
+              gh release upload nightly release-assets/* --clobber
+            else
+              gh release create nightly release-assets/* --prerelease --title "SharpGrid Nightly (${BUILD_DATE})" --notes "$NOTES"
+            fi
+          else
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              gh release upload "$TAG" release-assets/* --clobber
+            else
+              gh release create "$TAG" release-assets/* --target "${GITHUB_SHA}" --title "SharpGrid ${TAG}" --generate-notes
+            fi
+          fi

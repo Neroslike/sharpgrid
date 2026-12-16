@@ -36,3 +36,13 @@ This repository is structured for parallel autonomous agents with fail-closed ga
 2. **Zero-setup remote boot:** `.agents/environment.json` pre-restores NuGet dependencies on VM boot.
 3. **Fail-closed CI gates:** Branch protection on `main` blocks merges unless `format-and-build`, `test` (including headless Avalonia UI tests), and `aot-gate` (real NativeAOT binary publish + `--smoke-test`) all pass.
 4. **Parallel vertical slices:** `agent-ready` issues target isolated modules so multiple agents can ship PRs concurrently without merge conflicts.
+
+## Downloads & Releases
+Prebuilt cross-platform binaries (**Windows x64**, **Linux x64**, **macOS arm64**) for both `SharpGrid.Desktop` (self-contained single-file) and `SharpGrid.Cli` (NativeAOT) plus `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/Neroslike/sharpgrid/releases):
+
+- **Rolling Nightly:** Automatically rebuilt and updated under the `nightly` pre-release on every push/merge to `main`.
+- **Versioned Releases:** Push any `v*` tag (or trigger `Release` manually via `workflow_dispatch` with a tag name):
+  ```bash
+  git tag v0.1.0
+  git push origin v0.1.0
+  ```
