@@ -2,7 +2,6 @@ using System.Collections.ObjectModel;
 using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
-using System.Text;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SharpGrid.Core.Abstractions;
@@ -13,10 +12,67 @@ using SharpGrid.Providers.Sqlite;
 
 namespace SharpGrid.Desktop.ViewModels;
 
+public sealed partial class ResultColumnHeader : ObservableObject
+{
+    [ObservableProperty]
+    private double _width;
+
+    public ResultColumnHeader(string name, string dbType, double width)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        ArgumentNullException.ThrowIfNull(dbType);
+        Name = name;
+        DbType = dbType;
+        _width = width;
+    }
+
+    public string Name { get; }
+
+    public string DbType { get; }
+}
+
+public sealed class ResultCell
+{
+    public ResultCell(ResultColumnHeader column, string value, bool isNull)
+    {
+        ArgumentNullException.ThrowIfNull(column);
+        ArgumentNullException.ThrowIfNull(value);
+        Column = column;
+        Value = value;
+        IsNull = isNull;
+    }
+
+    public ResultColumnHeader Column { get; }
+
+    public string Value { get; }
+
+    public bool IsNull { get; }
+}
+
+public sealed class ResultRow
+{
+    public ResultRow(int rowIndex, IReadOnlyList<ResultCell> cells)
+    {
+        ArgumentNullException.ThrowIfNull(cells);
+        RowIndex = rowIndex;
+        Cells = cells;
+    }
+
+    public int RowIndex { get; }
+
+    public IReadOnlyList<ResultCell> Cells { get; }
+}
+
 public sealed partial class MainWindowViewModel : ObservableObject
 {
+    private const double MinColumnWidth = 96;
+    private const double MaxColumnWidth = 360;
+    private const double MonospaceCharWidth = 8.4;
+    private const double CellHorizontalPadding = 24;
+
     private readonly IDatabaseProvider _provider;
     private readonly QueryExecutor _executor;
+    private CancellationTokenSource? _activeQueryCts;
 
     [ObservableProperty]
     private string _connectionString = "Data Source=:memory:";
@@ -28,7 +84,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private string _statusText = "Ready.";
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RunQueryCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CancelQueryCommand))]
     private bool _isRunning;
+
+    [ObservableProperty]
+    private bool _hasColumns;
 
     public MainWindowViewModel()
         : this(new SqliteProvider(), new QueryExecutor())
@@ -43,9 +104,34 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _executor = executor;
     }
 
-    public ObservableCollection<string> ResultLines { get; } = [];
+    public ObservableCollection<ResultColumnHeader> Columns { get; } = [];
 
-    [RelayCommand]
+    public ObservableCollection<ResultRow> Rows { get; } = [];
+
+    private bool CanRunQuery() => !IsRunning;
+
+    private bool CanCancelQuery() => IsRunning;
+
+    [RelayCommand(CanExecute = nameof(CanCancelQuery))]
+    private void CancelQuery()
+    {
+        CancellationTokenSource? cts = Interlocked.Exchange(ref _activeQueryCts, null);
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Query already finished and disposed its token source.
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanRunQuery))]
     private async Task RunQueryAsync(CancellationToken cancellationToken)
     {
         if (IsRunning)
@@ -53,8 +139,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
 
+        CancellationTokenSource linkedCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        Interlocked.Exchange(ref _activeQueryCts, linkedCts);
+
         IsRunning = true;
-        ResultLines.Clear();
+        Columns.Clear();
+        Rows.Clear();
+        HasColumns = false;
         StatusText = "Running query...";
 
         Stopwatch stopwatch = Stopwatch.StartNew();
@@ -69,29 +160,43 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 ConnectionString,
                 SqlText,
                 options,
-                cancellationToken))
+                linkedCts.Token))
             {
                 if (!headerAdded)
                 {
-                    ResultLines.Add(FormatHeader(chunk.Columns));
+                    for (int col = 0; col < chunk.Columns.Count; col++)
+                    {
+                        ColumnMetadata metadata = chunk.Columns[col];
+                        Columns.Add(new ResultColumnHeader(
+                            metadata.Name,
+                            metadata.DatabaseTypeName,
+                            ComputeColumnWidth(metadata.Name.Length)));
+                    }
+
+                    HasColumns = Columns.Count > 0;
                     headerAdded = true;
                 }
 
-                StringBuilder sb = new();
                 for (int row = 0; row < chunk.RowCount; row++)
                 {
-                    sb.Clear();
+                    ResultCell[] cells = new ResultCell[chunk.Buffers.Count];
                     for (int col = 0; col < chunk.Buffers.Count; col++)
                     {
-                        if (col > 0)
+                        IColumnBuffer buffer = chunk.Buffers[col];
+                        bool isNull = buffer.IsNull(row);
+                        string formatted = buffer.FormatValue(row);
+                        ResultColumnHeader header = Columns[col];
+
+                        double requiredWidth = ComputeColumnWidth(formatted.Length);
+                        if (requiredWidth > header.Width)
                         {
-                            sb.Append(" | ");
+                            header.Width = requiredWidth;
                         }
 
-                        sb.Append(chunk.Buffers[col].FormatValue(row));
+                        cells[col] = new ResultCell(header, formatted, isNull);
                     }
 
-                    ResultLines.Add(sb.ToString());
+                    Rows.Add(new ResultRow(totalRows + row + 1, cells));
                 }
 
                 totalRows += chunk.RowCount;
@@ -120,23 +225,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         finally
         {
+            Interlocked.Exchange(ref _activeQueryCts, null);
+            linkedCts.Dispose();
             IsRunning = false;
         }
     }
 
-    private static string FormatHeader(IReadOnlyList<ColumnMetadata> columns)
+    private static double ComputeColumnWidth(int characterCount)
     {
-        StringBuilder sb = new();
-        for (int i = 0; i < columns.Count; i++)
-        {
-            if (i > 0)
-            {
-                sb.Append(" | ");
-            }
-
-            sb.Append(columns[i].Name);
-        }
-
-        return sb.ToString();
+        double width = (characterCount * MonospaceCharWidth) + CellHorizontalPadding;
+        return Math.Clamp(width, MinColumnWidth, MaxColumnWidth);
     }
 }
